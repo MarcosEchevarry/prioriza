@@ -1605,7 +1605,7 @@ const AIP={
   gemini:{n:'Gemini',site:'https://gemini.google.com/app',keyUrl:'https://aistudio.google.com/app/apikey'},
   deepseek:{n:'DeepSeek',site:'https://chat.deepseek.com/',keyUrl:'https://platform.deepseek.com/api_keys'}
 };
-function aiCfg(){try{const c=JSON.parse(localStorage.getItem(AIK)||'{}');return {p:AIP[c.p]?c.p:'gemini',k:typeof c.k==='string'?c.k:'',m:typeof c.m==='string'?c.m:''}}catch(e){return {p:'gemini',k:'',m:''}}}
+function aiCfg(){try{const c=JSON.parse(localStorage.getItem(AIK)||'{}');return {p:AIP[c.p]?c.p:'gemini',k:typeof c.k==='string'?c.k.trim():'',ms:Array.isArray(c.ms)?c.ms.filter(x=>typeof x==='string'):[],mt:+c.mt||0}}catch(e){return {p:'gemini',k:'',ms:[],mt:0}}}
 function aiSave(c){try{localStorage.setItem(AIK,JSON.stringify(c))}catch(e){}}
 function aiPrompt(q,duv){
   const ch=U.answered&&U.cur===q.id?U.answered.ch:null;
@@ -1621,41 +1621,63 @@ function aiPrompt(q,duv){
   return t;
 }
 const AISYS='Você é um professor experiente de concursos bancários (Banco do Brasil, Caixa, Banrisul; banca Cesgranrio). Responda em português do Brasil, direto e didático: comece respondendo a dúvida, explique a regra ou o conceito que decide a questão e aponte a pegadinha. Use no máximo uns 250 palavras, salvo se o aluno pedir mais. Se o gabarito oficial parecer discutível, diga isso com cuidado e explique o motivo.';
-async function aiModel(c){
-  if(c.m)return c.m;
+// Lista de modelos a tentar, do preferido ao reserva (o Gemini às vezes devolve 503 "alta demanda").
+async function aiModels(c){
   if(c.p==='gemini'){
+    if(c.ms&&c.ms.length&&Date.now()-(c.mt||0)<7*864e5)return c.ms;
     const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':c.k}});
-    if(!r.ok)throw new Error(r.status===400||r.status===403?'chave do Gemini recusada':'não consegui falar com o Gemini ('+r.status+')');
+    if(!r.ok)throw new Error(r.status===400||r.status===403?'o Gemini recusou a chave. Confira se copiou a chave inteira.':'não consegui falar com o Gemini ('+r.status+')');
     const ms=((await r.json()).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace(/^models\//,''));
-    const ok=ms.filter(n=>/flash/.test(n)&&!/lite|image|tts|audio|live|embed|thinking|exp|8b/.test(n));
+    const bad=/image|tts|audio|live|embed|customtools|robotics|computer|nano|gemma|8b/;
     const ver=n=>{const m=n.match(/gemini-(\d+(?:\.\d+)?)/);return m?+m[1]:0};
-    ok.sort((a,b)=>ver(b)-ver(a)||(/preview/.test(a)?1:0)-(/preview/.test(b)?1:0)||a.length-b.length);
-    c.m=ok[0]||ms[0]||'gemini-flash-latest';
-  }else{
-    try{const r=await fetch('https://api.deepseek.com/models',{headers:{Authorization:'Bearer '+c.k}});
-      if(r.status===401)throw new Error('chave do DeepSeek recusada');
-      const ids=((await r.json()).data||[]).map(x=>x.id);
-      c.m=ids.find(x=>/chat|flash/.test(x))||ids[0]||'deepseek-chat';
-    }catch(e){if(/recusada/.test(e.message))throw e;c.m='deepseek-chat'}
+    const sort=a=>a.sort((x,y)=>ver(y)-ver(x)||(/preview|exp/.test(x)?1:0)-(/preview|exp/.test(y)?1:0)||x.length-y.length);
+    const flash=sort(ms.filter(n=>/flash/.test(n)&&!/lite/.test(n)&&!bad.test(n)&&!/latest/.test(n)));
+    const lite=sort(ms.filter(n=>/flash-lite/.test(n)&&!bad.test(n)&&!/latest/.test(n)));
+    const list=[...flash.slice(0,1),...lite.slice(0,1),...flash.slice(1,2),...ms.filter(n=>n==='gemini-flash-lite-latest'||n==='gemini-flash-latest')];
+    c.ms=[...new Set(list)];if(!c.ms.length)c.ms=['gemini-flash-latest'];c.mt=Date.now();aiSave(c);return c.ms;
   }
-  aiSave(c);return c.m;
+  if(c.ms&&c.ms.length)return c.ms;
+  let ids=[];
+  try{const r=await fetch('https://api.deepseek.com/models',{headers:{Authorization:'Bearer '+c.k}});
+    if(r.status===401)throw new Error('o DeepSeek recusou a chave. Confira se copiou a chave inteira.');
+    ids=((await r.json()).data||[]).map(x=>x.id);
+  }catch(e){if(/recusou/.test(e.message))throw e}
+  c.ms=[...new Set([...ids.filter(x=>/chat|flash/.test(x)),...ids,'deepseek-chat'])].slice(0,3);aiSave(c);return c.ms;
 }
-async function aiAsk(msgs){
-  const c=aiCfg();if(!c.k)throw new Error('sem chave');
-  const model=await aiModel(c);
-  if(c.p==='gemini'){
-    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':c.k},
-      body:JSON.stringify({systemInstruction:{parts:[{text:AISYS}]},contents:msgs.map(m=>({role:m.r==='ai'?'model':'user',parts:[{text:m.t}]})),generationConfig:{temperature:.3}})});
+async function aiCall(c,model,msgs,ms){
+  const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),ms);
+  try{
+    if(c.p==='gemini'){
+      const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json','x-goog-api-key':c.k},
+        body:JSON.stringify({systemInstruction:{parts:[{text:AISYS}]},contents:msgs.map(m=>({role:m.r==='ai'?'model':'user',parts:[{text:m.t}]})),generationConfig:{temperature:.3}})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok)return {st:r.status,err:(j.error&&j.error.message)||('erro '+r.status)};
+      const t=((((j.candidates||[])[0]||{}).content||{}).parts||[]).filter(x=>!x.thought).map(x=>x.text||'').join('').trim();
+      return t?{t}:{st:0,err:'resposta vazia'};
+    }
+    const r=await fetch('https://api.deepseek.com/chat/completions',{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+c.k},
+      body:JSON.stringify({model,temperature:.3,stream:false,messages:[{role:'system',content:AISYS},...msgs.map(m=>({role:m.r==='ai'?'assistant':'user',content:m.t}))]})});
     const j=await r.json().catch(()=>({}));
-    if(!r.ok){if(r.status===404){c.m='';aiSave(c)}throw new Error((j.error&&j.error.message)||('erro '+r.status))}
-    const t=((((j.candidates||[])[0]||{}).content||{}).parts||[]).map(x=>x.text||'').join('').trim();
-    if(!t)throw new Error('o Gemini não devolveu resposta');return t;
+    if(!r.ok)return {st:r.status,err:(j.error&&j.error.message)||('erro '+r.status)};
+    const t=((((j.choices||[])[0]||{}).message||{}).content||'').trim();
+    return t?{t}:{st:0,err:'resposta vazia'};
+  }catch(e){return {st:-1,err:e&&e.name==='AbortError'?'demorou demais':String(e&&e.message||e)}}
+  finally{clearTimeout(tm)}
+}
+async function aiAsk(msgs,onTry){
+  const c=aiCfg();if(!c.k)throw new Error('sem chave');
+  const list=await aiModels(c);const fails=[];
+  for(let i=0;i<list.length;i++){
+    const m=list[i];if(onTry)onTry(m,i);
+    const r=await aiCall(c,m,msgs,i===0?50000:40000);
+    if(r.t){if(i>0){c.ms=[m,...list.filter(x=>x!==m)];aiSave(c)}return {t:r.t,m}}
+    fails.push(m+': '+r.err);
+    if(r.st===400&&/key|chave|API_KEY/i.test(r.err))throw new Error('o serviço recusou a chave. Confira se copiou a chave inteira.');
+    if(r.st===401||r.st===403)throw new Error('o serviço recusou a chave ('+r.st+').');
+    if(r.st===404){c.ms=[];c.mt=0;aiSave(c)}
   }
-  const r=await fetch('https://api.deepseek.com/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+c.k},
-    body:JSON.stringify({model,temperature:.3,stream:false,messages:[{role:'system',content:AISYS},...msgs.map(m=>({role:m.r==='ai'?'assistant':'user',content:m.t}))]})});
-  const j=await r.json().catch(()=>({}));
-  if(!r.ok){if(r.status===400||r.status===404){c.m='';aiSave(c)}throw new Error((j.error&&j.error.message)||('erro '+r.status))}
-  const t=(((j.choices||[])[0]||{}).message||{}).content||'';if(!t.trim())throw new Error('o DeepSeek não devolveu resposta');return t.trim();
+  const busy=fails.some(f=>/503|demand|overload|UNAVAILABLE|429|quota|demorou/i.test(f));
+  throw new Error(busy?'os servidores da IA estão sobrecarregados agora (tentei '+list.length+' modelos). Tente de novo em alguns minutos ou use "Copiar e abrir no site".':fails.join(' | ').slice(0,300));
 }
 const aiMd=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^#{1,4}\s*(.+)$/gm,'<b>$1</b>').replace(/^\s*[-*]\s+/gm,'• ');
 function aiBox(q){
@@ -1664,7 +1686,7 @@ function aiBox(q){
   const hist=st.msgs.slice(1).map((m,i)=>m.r==='ai'?`<div class="aians">${aiMd(m.t)}<div class="row" style="margin-top:6px"><button class="btn small ghost" data-act="ai-save" data-i="${i+1}">Salvar no meu comentário</button></div></div>`:`<div class="aiq">${esc(m.t)}</div>`).join('');
   const first=st.msgs.length?`<div class="aiq">${esc(st.first||'Explique a questão')}</div>`:'';
   return `<div class="aibox"><div class="hd"><b>🤖 Perguntar para a IA</b><button class="linkbtn" data-act="ai-cfg">${c.k?AIP[c.p].n+' · configurar':'configurar'}</button></div>
-    ${first}${hist}${st.busy?'<div class="tiny muted">Pensando…</div>':''}${st.err?`<div class="err">${esc(st.err)}</div>`:''}
+    ${first}${hist}${st.busy?`<div class="tiny muted">${esc(st.trying||'Pensando…')}</div>`:''}${st.err?`<div class="err">${esc(st.err)}</div>`:''}
     <textarea id="aiIn" placeholder="${st.msgs.length?'Pergunte mais alguma coisa sobre esta questão…':'Sua dúvida (opcional). Ex.: por que a C está errada?'}"></textarea>
     <div class="row">${c.k?`<button class="btn small" data-act="ai-send" ${st.busy?'disabled':''}>${st.msgs.length?'Enviar':'Perguntar'}</button>`:''}
       <button class="btn small ${c.k?'ghost':''}" data-act="ai-web">Copiar e abrir no ${AIP[c.p].n}</button></div>
@@ -1688,7 +1710,7 @@ async function aiSend(){
   if(!st.msgs.length){st.first=v||'Explique por que o gabarito está certo e as outras erradas.';st.msgs.push({r:'me',t:aiPrompt(q,v)})}
   else{if(!v)return;st.msgs.push({r:'me',t:v})}
   st.busy=true;st.err='';render();
-  try{const t=await aiAsk(st.msgs);if(U.ai===st)st.msgs.push({r:'ai',t})}
+  try{const r=await aiAsk(st.msgs,(m,i)=>{st.trying=i?'O modelo principal está ocupado; tentando '+m+'…':'';if(i&&U.ai===st)render()});st.trying='';if(U.ai===st)st.msgs.push({r:'ai',t:r.t,m:r.m})}
   catch(e){st.err=/Failed to fetch|NetworkError|Load failed/i.test(String(e&&e.message))?'Não consegui conectar. Confira a internet; se continuar, use "Copiar e abrir no site".':'Erro da IA: '+(e&&e.message||e);if(st.msgs.length&&st.msgs[st.msgs.length-1].r==='me'&&st.msgs.length>1)st.msgs.pop();else if(st.msgs.length===1)st.msgs=[]}
   st.busy=false;if(U.ai===st)render();
   const b=document.querySelector('.aibox');if(b)b.scrollIntoView({behavior:'smooth',block:'end'});
@@ -1947,8 +1969,8 @@ document.addEventListener('click',async e=>{
   else if(a==='ai-open'){U.ai={id:U.cur,open:true,msgs:[],busy:false,err:''};render();const t=$('#aiIn');if(t)t.focus()}
   else if(a==='ai-send')aiSend();
   else if(a==='ai-cfg')openAiCfg();
-  else if(a==='ai-cfg-save'){const c=aiCfg();const p=(document.querySelector('input[name=aip]:checked')||{}).value||c.p;const k=(($('#aiKey')||{}).value||'').trim();aiSave({p,k,m:(p===c.p&&k===c.k)?c.m:''});closeModal();render();toast(k?'IA configurada: '+AIP[p].n:'IA: '+AIP[p].n+' (sem chave)')}
-  else if(a==='ai-cfg-del'){const c=aiCfg();aiSave({p:c.p,k:'',m:''});closeModal();render();toast('Chave apagada deste aparelho')}
+  else if(a==='ai-cfg-save'){const c=aiCfg();const p=(document.querySelector('input[name=aip]:checked')||{}).value||c.p;const k=(($('#aiKey')||{}).value||'').trim();aiSave(p===c.p&&k===c.k?{...c,p,k}:{p,k});closeModal();render();toast(k?'IA configurada: '+AIP[p].n:'IA: '+AIP[p].n+' (sem chave)')}
+  else if(a==='ai-cfg-del'){const c=aiCfg();aiSave({p:c.p,k:''});closeModal();render();toast('Chave apagada deste aparelho')}
   else if(a==='ai-web'){const q=QMAP[U.cur];if(!q)return;const c=aiCfg();const v=(($('#aiIn')||{}).value||'');const txt=AISYS+'\n\n'+aiPrompt(q,v);
     const go=()=>window.open(AIP[c.p].site,'_blank','noopener');
     if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(()=>{toast('Pergunta copiada: cole no '+AIP[c.p].n,3500);go()},()=>{go()});else go()}
