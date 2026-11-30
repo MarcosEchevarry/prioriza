@@ -1369,7 +1369,7 @@ function matFinish(r,d){
 function matQs(){return Object.values(S.matQ||{}).flat()}
 function matRefs(d,a,prefer){
   const out=[];
-  for(const m of Object.values(S.mat||{})){if(m.d!==d)continue;m.secs.forEach((s,i)=>{if(s.tp.includes(a))out.push({m,s,i,score:(m.id===prefer?2:0)+(s.k==='teo'?1:0)})})}
+  for(const m of Object.values(S.mat||{})){if(m.d!==d)continue;m.secs.forEach((s,i)=>{if(s.k!=='qx'&&s.tp.includes(a))out.push({m,s,i,score:(m.id===prefer?2:0)+(s.k==='teo'?1:0)})})}
   return out.sort((x,y)=>y.score-x.score).slice(0,2);
 }
 const pgs=s=>'p. '+s.p0+(s.p1>s.p0?'–'+s.p1:'');
@@ -1377,11 +1377,22 @@ function refLinks(d,a,prefer,cls){
   const r=matRefs(d,a,prefer);if(!r.length)return '';
   return `<div class="${cls||'rev'}"><div class="t">📖 Estude no seu material</div>${r.map(x=>`<button class="lnk" data-act="mat-read" data-m="${esc(x.m.id)}" data-s="${x.i}">${esc(x.m.t)} · ${esc(x.s.t)} <span class="muted">(${pgs(x.s)})</span></button>`).join('')}</div>`;
 }
-function openMatRead(mid,si){
+// Teoria ligada à questão (q.ref = [[aula, seção, início do trecho], ...]), calculada ao montar o pacote de conteúdo.
+function qRefs(q){return (Array.isArray(q.ref)?q.ref:[]).map(r=>{const m=(S.mat||{})[r[0]];const s=m&&m.secs[r[1]];return s?{m,s,i:r[1],o:+r[2]||0}:null}).filter(Boolean)}
+function excerpt(tx,o,n){let a=Math.max(0,Math.min(o,tx.length-1));let b=Math.min(tx.length,a+(n||650));const cut=tx.slice(a,b);const e=Math.max(cut.lastIndexOf('. '),cut.lastIndexOf('\n'));if(b<tx.length&&e>n*.5)b=a+e+1;return (a>0?'… ':'')+tx.slice(a,b).trim()+(b<tx.length?' …':'')}
+function theoryBox(q,ok){
+  const r=qRefs(q);if(!r.length)return refLinks(q.d,q.a,q.mt,ok?'rev':'rev bad');
+  const f=r[0];
+  const body=`<div class="thx">${esc(excerpt(f.s.tx,f.o))}</div>
+    <button class="lnk" data-act="mat-read" data-m="${esc(f.m.id)}" data-s="${f.i}" data-o="${f.o}">Ler a seção inteira: ${esc(f.m.t)} · ${esc(f.s.t)} <span class="muted">(${pgs(f.s)})</span></button>
+    ${r.length>1?`<div class="tiny muted" style="margin-top:6px">Veja também:</div>${r.slice(1).map(x=>`<button class="lnk" data-act="mat-read" data-m="${esc(x.m.id)}" data-s="${x.i}" data-o="${x.o}">${esc(x.m.t)} · ${esc(x.s.t)} <span class="muted">(${pgs(x.s)})</span></button>`).join('')}`:''}`;
+  return ok?`<details class="rev"><summary class="t">📖 Teoria desta questão</summary>${body}</details>`:`<div class="rev bad"><div class="t">📖 Teoria para revisar</div>${body}</div>`;
+}
+function openMatRead(mid,si,off){
   const m=(S.mat||{})[mid];if(!m)return;const s=m.secs[si];if(!s)return;
   openModal(`<div class="tiny muted">${esc(m.t)} · ${pgs(s)}</div><h3 style="margin-top:4px">${esc(s.t)}</h3>
   <div class="tiny muted" style="margin-bottom:8px">Assuntos: ${s.tp.map(esc).join(', ')||'—'}</div>
-  <div class="mattext">${esc(s.tx)}</div>
+  <div class="mattext">${off!=null&&off>=0&&off<s.tx.length?esc(s.tx.slice(0,off))+'<mark id="hl">'+esc(s.tx.slice(off,off+650))+'</mark>'+esc(s.tx.slice(off+650)):esc(s.tx)}</div>
   <div class="actions">${s.tp[0]?`<button class="btn small ghost" data-act="train-topic" data-k="${esc(m.d+'|'+s.tp[0])}">Treinar ${esc(s.tp[0])}</button>`:''}<button class="btn small" data-act="close-modal">Fechar</button></div>`);
 }
 function openMaterials(){
@@ -1571,7 +1582,7 @@ function renderTreinar(){
     const sub=!ok?'Ela volta para revisão em 10 min.':g?'Acerto no chute: volta para revisão '+(nm||'amanhã')+'.':nm?'Próxima revisão '+nm+'.':'Questão dominada: saiu das revisões.';
     h+=`<div id="fb" class="fb ${ok?(g?'meh':'ok'):'bad'}">${ok?(g?'✓ Acertou no chute.':'✓ Você acertou.'):`✗ Você marcou ${letterOf(q,U.answered.ch)}. Gabarito: ${letterOf(q,q.c)}.`} <span style="font-weight:500">${sub}</span>${ok&&!g?' <button class="linkbtn" data-act="was-guess">Na verdade, chutei</button>':''}</div>
     ${q.x?`<div class="exp"><div class="t">${q.mt||q.gs?'Comentário do professor':'Explicação'}</div>${esc(q.x)}</div>`:''}
-    ${refLinks(q.d,q.a,q.mt,ok?'rev':'rev bad')}
+    ${theoryBox(q,ok)}
     ${comBox(q.id)}
     <div class="actions">${U.round.n>=ROUND?'<button class="btn" data-act="round-end">Ver resumo da rodada →</button>':'<button class="btn" data-act="next">Próxima questão →</button>'}</div>`;
   } else h+=`<div class="actions"><button class="btn ghost" data-act="next">Pular</button></div>`;
@@ -1838,7 +1849,7 @@ document.addEventListener('click',async e=>{
   else if(a==='close-modal')closeModal();
   else if(a==='imp-open')openImport();
   else if(a==='mat-open')openMaterials();
-  else if(a==='mat-read')openMatRead(b.dataset.m,+b.dataset.s);
+  else if(a==='mat-read'){openMatRead(b.dataset.m,+b.dataset.s,b.dataset.o!=null?+b.dataset.o:null);const hl=document.getElementById('hl');if(hl)setTimeout(()=>hl.scrollIntoView({block:'center'}),50)}
   else if(a==='mat-do'){
     const f=U.matPending;if(!f)return;
     const nm=($('#matName').value||'').trim();if(nm){f.m.t=nm;for(const q of f.qs)q.src=q.src.replace(/^Material · [^·]*·/,'Material · '+nm+' ·')}
