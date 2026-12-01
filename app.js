@@ -1492,7 +1492,7 @@ function renderPainel(){
     <p><b>Domínio:</b> sua taxa de acerto no assunto, com as respostas recentes valendo mais (uma resposta perde metade do peso a cada ${HALF_LIFE} dias). Assunto sem respostas começa em 50%.</p>
     <p><b>Revisões espaçadas:</b> questão errada volta em 10 min e recomeça a escada (1, 3, 7, 21, 45, 90 e 180 dias a cada acerto). Questão nova acertada com certeza volta em 7 dias. Depois do último degrau ela é considerada dominada e sai das revisões.</p>
     <p><b>Chute:</b> toque em "Vou chutar" antes de responder quando não tiver certeza. Acerto no chute vale metade no domínio e a questão volta no dia seguinte. Se esquecer de marcar, use "Na verdade, chutei" depois de ver o resultado.</p>
-    <p><b>Rumo à aprovação:</b> a nota estimada (0 a 100) soma, em cada disciplina do edital escolhido, os pontos da disciplina vezes o seu acerto esperado em cada assunto. O acerto esperado usa as suas respostas recentes (as antigas pesam menos) e parte de 20% (chute) quando o assunto ainda não foi treinado. "Onde estão os pontos" mostra quanto você ganha levando cada assunto a 85% de acerto. A meta (padrão 80) você ajusta tocando em "Meta".</p>
+    <p><b>Rumo à aprovação:</b> a nota estimada (0 a 100) é o seu percentual de acerto aplicado à prova do edital escolhido: em cada disciplina, pontos da disciplina vezes o seu acerto nela (respostas recentes pesam mais; acerto no chute vale meio). Assunto ainda não treinado usa o seu acerto na disciplina; disciplina sem respostas usa o seu acerto geral. "Onde estão os pontos" mostra quanto você ganha levando cada assunto a 90% de acerto. A meta (padrão 80) você ajusta tocando em "Meta".</p>
     <p><b>Meta diária e sequência:</b> cada dia em que você responde a meta (padrão 10 questões, ajustável) soma 1 na sequência 🔥. Uma vez por semana, um dia sem meta é coberto por uma proteção ❄️, se no dia seguinte você voltar a bater a meta.</p>
     <p><b>Rodadas:</b> o treino vem em rodadas de ${ROUND} questões. No fim de cada uma aparece o resumo: acertos, assuntos que subiram ou caíram e quantas questões voltam para revisão.</p>
     <p><b>Mapa do edital:</b> cada assunto fica vermelho (domínio abaixo de 50%), amarelo (50% a 69%) ou verde (70% ou mais). Cinza é assunto ainda não treinado.</p>
@@ -1514,44 +1514,55 @@ function renderPainel(){
 }
 
 // ---------- previsão de nota: quanto falta para a aprovação ----------
-// Acerto esperado por assunto = respostas recentes (com o mesmo esquecimento do resto do app) partindo do chute (20%).
-// Nota = soma, em cada disciplina do edital, de pontos × acerto médio dos assuntos; escala 0–100.
-const CHUTE=.2,PRIOR=2;
+// Parte do seu percentual de acerto (respostas recentes pesam mais). Assunto com poucas respostas puxa para o
+// acerto da disciplina; disciplina sem respostas usa o seu acerto geral. Nota = acerto esperado ponderado pelos
+// pontos de cada disciplina no edital, em escala 0–100 (no BB 2023 a prova vale 100 pontos).
 function forecast(tRef){
   tRef=tRef||Date.now();const w=P().w;
   const m=new Map();
-  for(const q of allQ()){if(!w[q.d])continue;const k=tkey(q);if(!m.has(k))m.set(k,{k,d:q.d,a:q.a,w1:0,w0:0,n:0})}
-  for(const at of dedupTent(S.tent)){if(at.t>tRef)continue;const q=QMAP[at.q];if(!q)continue;const t=m.get(tkey(q));if(!t)continue;
-    const x=Math.pow(.5,(tRef-at.t)/DAY/HALF_LIFE);if(at.o&&at.g){t.w1+=x*.5;t.w0+=x*.5}else if(at.o)t.w1+=x;else t.w0+=x;t.n++}
+  for(const q of allQ()){if(!w[q.d])continue;const k=tkey(q);if(!m.has(k))m.set(k,{k,d:q.d,a:q.a,w1:0,ww:0,n:0})}
+  const D={};let g1=0,gw=0,gn=0,raw1=0,rawn=0;
+  for(const at of dedupTent(S.tent)){if(at.t>tRef)continue;const q=QMAP[at.q];if(!q)continue;
+    const x=Math.pow(.5,(tRef-at.t)/DAY/HALF_LIFE),v=at.o?(at.g?.5:1):0;
+    g1+=x*v;gw+=x;gn++;raw1+=at.o?1:0;rawn++;
+    const t=m.get(tkey(q));if(!t)continue;t.w1+=x*v;t.ww+=x;t.n++;
+    const dd=D[q.d]||(D[q.d]={w1:0,ww:0,n:0});dd.w1+=x*v;dd.ww+=x;dd.n++}
+  const geral=gw?g1/gw:null;
   const per={};for(const t of m.values())per[t.d]=(per[t.d]||0)+1;
   let tot=0;for(const d in w)if(per[d])tot+=w[d][1];
   const disc={};let sc=0,nt=0,tr=0;
   for(const t of m.values()){
-    t.acc=(CHUTE*PRIOR+t.w1)/(PRIOR+t.w1+t.w0);
-    t.pts=w[t.d][1]/per[t.d]/tot*100;           // quanto este assunto vale na nota de 0 a 100
+    const dd=D[t.d],base=geral==null?CHUTE:geral;
+    const rd=dd?(dd.w1+base)/(dd.ww+1):base;       // acerto da disciplina (1 resposta "virtual" no seu acerto geral)
+    t.acc=(t.w1+rd)/(t.ww+1);                       // acerto do assunto (idem, puxando para a disciplina)
+    t.pts=w[t.d][1]/per[t.d]/tot*100;
     sc+=t.pts*t.acc;nt++;if(t.n)tr++;
-    const x=disc[t.d]||(disc[t.d]={d:t.d,acc:0,pts:0,n:0});x.acc+=t.acc/per[t.d];x.pts+=t.pts;x.n+=t.n;
+    const x=disc[t.d]||(disc[t.d]={d:t.d,acc:0,pts:0,n:dd?dd.n:0,q:w[t.d][0]});x.acc+=t.acc/per[t.d];x.pts+=t.pts;
   }
-  return {score:sc,tps:[...m.values()],disc,nt,tr,tot};
+  const nq=Object.values(disc).reduce((a,x)=>a+x.q,0),acQ=nq?Object.values(disc).reduce((a,x)=>a+x.q*x.acc,0)/nq:0;
+  return {score:sc,tps:[...m.values()],disc,nt,tr,tot,geral,raw:rawn?raw1/rawn:null,rawn,acQ,nq,semDados:geral==null};
 }
+const CHUTE=.2;
 function goalCard(){
   const f=forecast();if(!f.nt)return '';
+  if(f.semDados)return `<div class="card goal"><div class="why">Rumo à aprovação · ${esc(P().n)}</div><div class="gmsg" style="margin-top:8px">Responda algumas questões e o app mostra a sua nota estimada e quanto falta para a meta de ${S.alvo||80}.</div></div>`;
   const alvo=S.alvo||80,sc=Math.round(f.score),falta=Math.max(0,alvo-f.score);
-  const semana=Math.round(forecast(Date.now()-7*DAY).score),dv=sc-semana;
-  const ganho=f.tps.map(t=>({...t,g:t.pts*Math.max(0,.85-t.acc)})).filter(t=>t.g>=.3).sort((a,b)=>b.g-a.g).slice(0,4);
+  const fw=forecast(Date.now()-7*DAY),semana=fw.semDados?sc:Math.round(fw.score),dv=sc-semana;
+  const ganho=f.tps.map(t=>({...t,g:t.pts*Math.max(0,.9-t.acc)})).filter(t=>t.g>=.3).sort((a,b)=>b.g-a.g).slice(0,4);
   const risco=Object.values(f.disc).filter(x=>x.acc<.35&&x.pts>=4).sort((a,b)=>b.pts-a.pts);
   const p=Math.min(1,f.score/100),pa=alvo/100;
   return `<div class="card goal">
     <div class="ghd"><div><div class="why">Rumo à aprovação · ${esc(P().n)}</div>
-      <div class="gsc"><b>${sc}</b><span>nota estimada · meta ${alvo}</span></div></div>
+      <div class="gsc"><b>${sc}</b><span>nota estimada · meta ${alvo}</span></div>
+      <div class="small muted" style="margin:-4px 0 8px">Acerto esperado: ${pct(f.acQ)}% das ${f.nq} questões · seu acerto até agora: ${pct(f.raw)}% (${f.rawn} respostas)</div></div>
       <button class="metabtn" data-act="alvo-open" aria-label="Mudar nota-meta">Meta<br><b>${alvo}</b></button></div>
     <div class="gbar" role="img" aria-label="Nota ${sc} de 100, meta ${alvo}"><i style="width:${(p*100).toFixed(1)}%" class="${f.score>=alvo?'ok':''}"></i><s style="left:${(pa*100).toFixed(1)}%"></s></div>
     <div class="gmsg">${f.score>=alvo?`<b>Na meta!</b> Sua nota estimada está ${Math.round(f.score-alvo)} acima de ${alvo}. Agora é manter com as revisões.`:`Faltam <b>${Math.ceil(falta)} pontos</b> para chegar a ${alvo}.`}
       ${f.tr&&semana!==sc?` <span class="${dv>0?'up':'down'}">${dv>0?'▲':'▼'} ${Math.abs(dv)} na semana</span>`:''}</div>
     ${ganho.length&&f.score<alvo?`<div class="gsub">Onde estão os pontos que faltam:</div>${ganho.map(t=>`<button class="grow" data-act="train-topic" data-k="${esc(t.k)}"><span>${esc(t.a)} <span class="muted">· ${esc(DISC[t.d].n)}</span></span><b>+${t.g.toFixed(1)}</b></button>`).join('')}
-      <div class="tiny muted" style="margin-top:4px">Pontos que você ganha levando cada assunto a 85% de acerto. Toque para treinar.</div>`:''}
+      <div class="tiny muted" style="margin-top:4px">Pontos que você ganha levando cada assunto a 90% de acerto. Toque para treinar.</div>`:''}
     ${risco.length?`<div class="gwarn">⚠️ Muito baixo: ${risco.map(x=>esc(DISC[x.d].n)+' ('+pct(x.acc)+'%)').join(', ')}. Confira no edital a nota mínima por disciplina: zerar ou ficar abaixo dela elimina, mesmo com nota total alta.</div>`:''}
-    <div class="tiny muted" style="margin-top:8px">${f.tr?`Baseada em ${f.tr} de ${f.nt} assuntos do edital já treinados. Assunto sem treino conta como chute (20%)`:'Ainda sem respostas: assunto sem treino conta como chute (20%). Responda algumas rodadas para a estimativa ganhar forma'}. É uma estimativa, não garantia.</div>
+    <div class="tiny muted" style="margin-top:8px">A nota usa o seu percentual de acerto em cada disciplina, com os pesos do edital${P().w.vn&&P().w.vn[1]>P().w.vn[0]?' (no BB, cada questão de conhecimentos específicos vale 1,5 ponto)':''}. Você já treinou ${f.tr} de ${f.nt} assuntos; nos que faltam, o app usa o seu acerto na disciplina ou o geral${f.rawn<60?'. Com poucas respostas a estimativa ainda oscila bastante':''}. É uma estimativa, não garantia.</div>
   </div>`;
 }
 function todayCard(H){
