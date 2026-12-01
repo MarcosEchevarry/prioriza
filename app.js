@@ -567,7 +567,7 @@ const MAX_TENT=5000;
 const L='ABCDE';
 const PDFJS=window.PDFJS_BASE||'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 
-let S={tent:[],leit:{},com:{},custom:[],imp:{},perfil:'bb',metas:[]};
+let S={tent:[],leit:{},com:{},custom:[],imp:{},perfil:'bb',metas:[],alvo:80};
 let QMAP={};
 const PERM={};
 const U={tab:'painel',mode:'smart',disc:'',topic:'',cur:null,why:'',answered:null,last:null,sess:{n:0,ok:0},round:{n:0,ok:0,g:0,ids:[],t0:0,dom0:{}},roundSum:null,bankQ:'',bankD:'',bankF:'',openId:null,pending:null};
@@ -717,6 +717,7 @@ function mergeData(a,b){
   o.impT={...b.impT,...Object.fromEntries(Object.entries(a.impT||{}).filter(([,v])=>Object.keys(v).length))};
   o.mat={...b.mat,...a.mat};o.matQ={...b.matQ,...a.matQ};o.sim={...b.sim,...a.sim};
   o.metas=(a.metas&&a.metas.length)?a.metas:(b.metas||[]);
+  o.alvo=a.alvo||b.alvo||80;
   return o;
 }
 function dedupTent(arr){
@@ -753,7 +754,7 @@ const LK='prioriza-bancarios-v1';
 const ST={mode:'none',db:null,uid:null,busy:{},dirty:{},timers:{}};
 function docNames(){return ['progresso','comentarios','questoes','materiais','simulados',...Object.keys(S.sim||{}).map(id=>'sim_'+id),...Object.keys(PROVAS).map(id=>'imp_'+id),...Object.keys(S.mat||{}).flatMap(id=>['mat_'+id,'matq_'+id])]}
 function payload(n){
-  if(n==='progresso')return {v:1,t:S.tent,l:S.leit,p:S.perfil,m:S.metas};
+  if(n==='progresso')return {v:1,t:S.tent,l:S.leit,p:S.perfil,m:S.metas,al:S.alvo};
   if(n==='comentarios')return {v:1,c:S.com};
   if(n==='questoes')return {v:1,q:S.custom};
   if(n==='simulados'){const r={};for(const [k,v] of Object.entries(S.sim||{}))r[k]=v.n;return {v:1,ids:r}}
@@ -780,6 +781,7 @@ function norm(o){
     matQ:(()=>{const r={};if(o.matQ&&typeof o.matQ==='object')for(const k in o.matQ)if(Array.isArray(o.matQ[k]))r[k]=o.matQ[k].filter(validQ).map(q=>fixTopic({...q,u:1,f:1,mt:k}));return r})(),
     sim:(()=>{const r={};if(o.sim&&typeof o.sim==='object')for(const k in o.sim){const x=o.sim[k];if(!x||!Array.isArray(x.qs))continue;const t={};if(x.t&&typeof x.t==='object')for(const y in x.t)if(typeof x.t[y]==='string')t[y]=x.t[y];r[k]={n:typeof x.n==='string'&&x.n?x.n:'Simulado',t,qs:x.qs.filter(validQ).map(q=>fixTopic({...q,u:1,f:1,gs:k}))}}return r})(),
     perfil:PERFIS[o.perfil]?o.perfil:'bb',
+    alvo:Number.isInteger(+o.alvo)&&+o.alvo>=30&&+o.alvo<=100?+o.alvo:80,
     metas:Array.isArray(o.metas)?o.metas.filter(x=>Array.isArray(x)&&Number.isFinite(+x[0])&&Number.isInteger(+x[1])&&+x[1]>=1&&+x[1]<=300).map(x=>[+x[0],+x[1]]).sort((a,b)=>a[0]-b[0]):[]
   };
 }
@@ -797,7 +799,7 @@ async function writeLocalNow(){
 // Progresso e comentários (pequenos) vão na hora para o localStorage, que grava na mesma instrução;
 // o resto (questões importadas, textos, aulas) vai logo depois para o IndexedDB.
 const LKP=LK+'-progresso';
-function saveLight(){try{localStorage.setItem(LKP,JSON.stringify({tent:S.tent,leit:S.leit,com:S.com,perfil:S.perfil,custom:S.custom,metas:S.metas}))}catch(e){}}
+function saveLight(){try{localStorage.setItem(LKP,JSON.stringify({tent:S.tent,leit:S.leit,com:S.com,perfil:S.perfil,custom:S.custom,metas:S.metas,alvo:S.alvo}))}catch(e){}}
 function saveLocal(){saveLight();clearTimeout(IDB.timer);IDB.timer=setTimeout(writeLocalNow,60)}
 async function loadLocal(){
   IDB.db=await idbOpen();
@@ -881,6 +883,7 @@ async function boot(){
       leit:got.progresso?got.progresso.l:S.leit,
       perfil:got.progresso&&got.progresso.p?got.progresso.p:S.perfil,
       metas:got.progresso&&Array.isArray(got.progresso.m)?got.progresso.m:S.metas,
+      alvo:got.progresso&&got.progresso.al?got.progresso.al:S.alvo,
       com:got.comentarios?got.comentarios.c:S.com,
       custom:got.questoes?got.questoes.q:S.custom,
       imp,impT,mat:mats,matQ,sim:sims
@@ -1455,6 +1458,7 @@ function renderPainel(){
   const nImp=impQ().length,H=habit();
   let h=`<label class="lb" for="perfilSel" style="margin-top:0">Edital-alvo (define os pesos)</label><select id="perfilSel" style="margin-bottom:12px">${Object.entries(PERFIS).map(([k,p])=>`<option value="${k}" ${S.perfil===k?'selected':''}>${esc(p.full.split(' (')[0])}</option>`).join('')}</select>
   ${todayCard(H)}
+  ${goalCard()}
   <div class="kpis">
     <div class="card kpi" style="margin:0"><b>${n}</b><span>respondidas${nHoje?` · ${nHoje} hoje`:''}</span></div>
     <div class="card kpi" style="margin:0"><b>${n?pct(ok/n)+'%':'–'}</b><span>de acerto${okG?` · ${okG} no chute`:''}</span></div>
@@ -1488,6 +1492,7 @@ function renderPainel(){
     <p><b>Domínio:</b> sua taxa de acerto no assunto, com as respostas recentes valendo mais (uma resposta perde metade do peso a cada ${HALF_LIFE} dias). Assunto sem respostas começa em 50%.</p>
     <p><b>Revisões espaçadas:</b> questão errada volta em 10 min e recomeça a escada (1, 3, 7, 21, 45, 90 e 180 dias a cada acerto). Questão nova acertada com certeza volta em 7 dias. Depois do último degrau ela é considerada dominada e sai das revisões.</p>
     <p><b>Chute:</b> toque em "Vou chutar" antes de responder quando não tiver certeza. Acerto no chute vale metade no domínio e a questão volta no dia seguinte. Se esquecer de marcar, use "Na verdade, chutei" depois de ver o resultado.</p>
+    <p><b>Rumo à aprovação:</b> a nota estimada (0 a 100) soma, em cada disciplina do edital escolhido, os pontos da disciplina vezes o seu acerto esperado em cada assunto. O acerto esperado usa as suas respostas recentes (as antigas pesam menos) e parte de 20% (chute) quando o assunto ainda não foi treinado. "Onde estão os pontos" mostra quanto você ganha levando cada assunto a 85% de acerto. A meta (padrão 80) você ajusta tocando em "Meta".</p>
     <p><b>Meta diária e sequência:</b> cada dia em que você responde a meta (padrão 10 questões, ajustável) soma 1 na sequência 🔥. Uma vez por semana, um dia sem meta é coberto por uma proteção ❄️, se no dia seguinte você voltar a bater a meta.</p>
     <p><b>Rodadas:</b> o treino vem em rodadas de ${ROUND} questões. No fim de cada uma aparece o resumo: acertos, assuntos que subiram ou caíram e quantas questões voltam para revisão.</p>
     <p><b>Mapa do edital:</b> cada assunto fica vermelho (domínio abaixo de 50%), amarelo (50% a 69%) ou verde (70% ou mais). Cinza é assunto ainda não treinado.</p>
@@ -1508,6 +1513,47 @@ function renderPainel(){
   return h;
 }
 
+// ---------- previsão de nota: quanto falta para a aprovação ----------
+// Acerto esperado por assunto = respostas recentes (com o mesmo esquecimento do resto do app) partindo do chute (20%).
+// Nota = soma, em cada disciplina do edital, de pontos × acerto médio dos assuntos; escala 0–100.
+const CHUTE=.2,PRIOR=2;
+function forecast(tRef){
+  tRef=tRef||Date.now();const w=P().w;
+  const m=new Map();
+  for(const q of allQ()){if(!w[q.d])continue;const k=tkey(q);if(!m.has(k))m.set(k,{k,d:q.d,a:q.a,w1:0,w0:0,n:0})}
+  for(const at of dedupTent(S.tent)){if(at.t>tRef)continue;const q=QMAP[at.q];if(!q)continue;const t=m.get(tkey(q));if(!t)continue;
+    const x=Math.pow(.5,(tRef-at.t)/DAY/HALF_LIFE);if(at.o&&at.g){t.w1+=x*.5;t.w0+=x*.5}else if(at.o)t.w1+=x;else t.w0+=x;t.n++}
+  const per={};for(const t of m.values())per[t.d]=(per[t.d]||0)+1;
+  let tot=0;for(const d in w)if(per[d])tot+=w[d][1];
+  const disc={};let sc=0,nt=0,tr=0;
+  for(const t of m.values()){
+    t.acc=(CHUTE*PRIOR+t.w1)/(PRIOR+t.w1+t.w0);
+    t.pts=w[t.d][1]/per[t.d]/tot*100;           // quanto este assunto vale na nota de 0 a 100
+    sc+=t.pts*t.acc;nt++;if(t.n)tr++;
+    const x=disc[t.d]||(disc[t.d]={d:t.d,acc:0,pts:0,n:0});x.acc+=t.acc/per[t.d];x.pts+=t.pts;x.n+=t.n;
+  }
+  return {score:sc,tps:[...m.values()],disc,nt,tr,tot};
+}
+function goalCard(){
+  const f=forecast();if(!f.nt)return '';
+  const alvo=S.alvo||80,sc=Math.round(f.score),falta=Math.max(0,alvo-f.score);
+  const semana=Math.round(forecast(Date.now()-7*DAY).score),dv=sc-semana;
+  const ganho=f.tps.map(t=>({...t,g:t.pts*Math.max(0,.85-t.acc)})).filter(t=>t.g>=.3).sort((a,b)=>b.g-a.g).slice(0,4);
+  const risco=Object.values(f.disc).filter(x=>x.acc<.35&&x.pts>=4).sort((a,b)=>b.pts-a.pts);
+  const p=Math.min(1,f.score/100),pa=alvo/100;
+  return `<div class="card goal">
+    <div class="ghd"><div><div class="why">Rumo à aprovação · ${esc(P().n)}</div>
+      <div class="gsc"><b>${sc}</b><span>nota estimada · meta ${alvo}</span></div></div>
+      <button class="metabtn" data-act="alvo-open" aria-label="Mudar nota-meta">Meta<br><b>${alvo}</b></button></div>
+    <div class="gbar" role="img" aria-label="Nota ${sc} de 100, meta ${alvo}"><i style="width:${(p*100).toFixed(1)}%" class="${f.score>=alvo?'ok':''}"></i><s style="left:${(pa*100).toFixed(1)}%"></s></div>
+    <div class="gmsg">${f.score>=alvo?`<b>Na meta!</b> Sua nota estimada está ${Math.round(f.score-alvo)} acima de ${alvo}. Agora é manter com as revisões.`:`Faltam <b>${Math.ceil(falta)} pontos</b> para chegar a ${alvo}.`}
+      ${f.tr&&semana!==sc?` <span class="${dv>0?'up':'down'}">${dv>0?'▲':'▼'} ${Math.abs(dv)} na semana</span>`:''}</div>
+    ${ganho.length&&f.score<alvo?`<div class="gsub">Onde estão os pontos que faltam:</div>${ganho.map(t=>`<button class="grow" data-act="train-topic" data-k="${esc(t.k)}"><span>${esc(t.a)} <span class="muted">· ${esc(DISC[t.d].n)}</span></span><b>+${t.g.toFixed(1)}</b></button>`).join('')}
+      <div class="tiny muted" style="margin-top:4px">Pontos que você ganha levando cada assunto a 85% de acerto. Toque para treinar.</div>`:''}
+    ${risco.length?`<div class="gwarn">⚠️ Muito baixo: ${risco.map(x=>esc(DISC[x.d].n)+' ('+pct(x.acc)+'%)').join(', ')}. Confira no edital a nota mínima por disciplina: zerar ou ficar abaixo dela elimina, mesmo com nota total alta.</div>`:''}
+    <div class="tiny muted" style="margin-top:8px">${f.tr?`Baseada em ${f.tr} de ${f.nt} assuntos do edital já treinados. Assunto sem treino conta como chute (20%)`:'Ainda sem respostas: assunto sem treino conta como chute (20%). Responda algumas rodadas para a estimativa ganhar forma'}. É uma estimativa, não garantia.</div>
+  </div>`;
+}
 function todayCard(H){
   const p=Math.min(1,H.hoje/H.meta),falta=H.meta-H.hoje;
   const msg=H.done?(H.hoje>H.meta?`Meta batida ✓ · ${H.hoje-H.meta} além da meta`:'Meta de hoje batida ✓'):`${falta===1?'Falta 1 questão':'Faltam '+falta+' questões'}${H.run?' para manter a sequência':' para começar uma sequência'}`;
@@ -1954,6 +2000,11 @@ document.addEventListener('click',async e=>{
       <label class="lb" for="metaIn">Ou digite outro valor</label><div class="row"><input id="metaIn" type="number" inputmode="numeric" min="1" max="300" value="${m}" style="max-width:110px"><button class="btn small" data-act="meta-set">Salvar</button></div>
       <div class="tiny muted" style="margin-top:8px">Mudar a meta vale a partir de hoje; os dias passados continuam contando com a meta da época.</div>
       <div class="actions"><button class="btn ghost" data-act="close-modal">Fechar</button></div>`)}
+  else if(a==='alvo-open'){const v=S.alvo||80;openModal(`<h3>Nota-meta</h3><p class="muted small">A nota de 0 a 100 que você quer tirar na prova, pelos pesos do edital escolhido. O app mostra quanto falta e onde estão os pontos.</p>
+      <div class="row" style="margin:10px 0">${[60,70,75,80,85,90].map(x=>`<button class="btn small ${x===v?'':'ghost'}" data-act="alvo-set" data-v="${x}">${x}</button>`).join('')}</div>
+      <label class="lb" for="alvoIn">Ou digite outro valor</label><div class="row"><input id="alvoIn" type="number" inputmode="numeric" min="30" max="100" value="${v}" style="max-width:110px"><button class="btn small" data-act="alvo-set">Salvar</button></div>
+      <div class="actions"><button class="btn ghost" data-act="close-modal">Fechar</button></div>`)}
+  else if(a==='alvo-set'){const v=b.dataset.v?+b.dataset.v:Math.round(+($('#alvoIn')||{}).value);if(!Number.isInteger(v)||v<30||v>100){toast('Escolha um número de 30 a 100');return}S.alvo=v;save('progresso');closeModal();render();toast('Nota-meta: '+v)}
   else if(a==='meta-set'){
     const v=b.dataset.v?+b.dataset.v:Math.round(+($('#metaIn')||{}).value);
     if(!Number.isInteger(v)||v<1||v>300){toast('Escolha um número de 1 a 300');return}
