@@ -567,7 +567,7 @@ const MAX_TENT=5000;
 const L='ABCDE';
 const PDFJS=window.PDFJS_BASE||'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 
-let S={tent:[],leit:{},com:{},custom:[],imp:{},perfil:'bb',metas:[],alvo:80};
+let S={tent:[],leit:{},com:{},custom:[],imp:{},perfil:'bb',metas:[],alvo:80,infAv:'auto'};
 let QMAP={};
 const PERM={};
 const U={tab:'painel',mode:'smart',disc:'',topic:'',cur:null,why:'',answered:null,last:null,sess:{n:0,ok:0},round:{n:0,ok:0,g:0,ids:[],t0:0,dom0:{}},roundSum:null,bankQ:'',bankD:'',bankF:'',openId:null,pending:null};
@@ -591,7 +591,27 @@ function perm(q){
 }
 function letterOf(q,orig){return L[perm(q).indexOf(orig)]}
 function impQ(){return Object.values(S.imp).flat()}
-function allQ(){return QS.concat(S.custom,impQ(),matQs(),simQs())}
+// Informática "avançada" (BI, dados, IA, programação, redes, bancos de dados): o edital do BB cobra; Caixa, Banrisul etc. não.
+// Questões de simulados para cargos de TI (Agente de Tecnologia) ficam sempre de fora; estatística que caiu em Informática vai para Estatística.
+const TIW=/(modelo OSI|camadas? (de )?(enlace|rede|transporte|sess[ãa]o|apresenta[çc][ãa]o) d|sub-?redes?|m[áa]scara de (sub)?rede|three-way|janela deslizante|roteamento|switch(es)? (de )?camada|chave (estrangeira|prim[áa]ria)|normaliza[çc][ãa]o|forma normal|modelo entidade|diagrama de (classes|casos de uso|sequ[êe]ncia)|escalonamento de processos|deadlock|sem[áa]foro|compilador|interpretador|[áa]rvore bin[áa]ria|recursivi|complexidade O\(|linguagem java|javascript|api rest|restful|docker|kubernetes|devops|microsservi|orienta[çc][ãa]o a objetos|polimorfismo|encapsulamento|virtualiza[çc][ãa]o|hipervisor|honeypot|ipsec|sql injection|cross-site|buffer overflow|data warehouse|data lake|data mart|business intelligence|minera[çc][ãa]o de dados|data mining|big data|nosql|chmod|shell script|powershell|active directory|pandas|numpy|scikit|print\(|data\.frame|regress[ãa]o (linear|log[íi]stica)|redes neurais|overfitting|k-means|[áa]rvore de decis[ãa]o|random forest|aprendizado (de m[áa]quina|supervisionado|n[ãa]o supervisionado)|machine learning|intelig[êe]ncia artificial|processamento de linguagem natural|linguagem python|em python|linguagem r\b|cubo (olap|multidimensional)|an[áa]lise multidimensional|hardening|kernel|threads?\b|banco de dados relacional|sgbd)/i;
+const TIA=/\b(OSPF|BGP|VLAN|CIDR|IPv6|ARP|ICMP|SNMP|LDAP|SELECT|JOIN|UML|ITIL|COBIT|RAID|SAN|NAS|IDS|IPS|DMZ|RSA|AES|SHA-?\d+|MD5|PKI|X\.509|XSS|ETL|OLAP|JSON|XML|HTML|CSS|SQL|NoSQL|Python|DHCP|DNS|TCP|UDP|HTTP\/\d)\b/;
+const ESTW=/\b(desvio[- ]padr[ãa]o|vari[âa]ncia|coeficiente de varia[çc][ãa]o|mediana|moda|m[ée]dia aritm[ée]tica|quartis?|percentis?|distribui[çc][ãa]o normal|histograma|boxplot)\b/i;
+const LV=new WeakMap();   // nível calculado na hora (não vai para o backup)
+function prepQ(q){
+  if(LV.has(q))return q;let lv='';
+  if(q.d==='inf'||q.d==='dig'){
+    const t=q.e+' '+q.o.join(' ');
+    if(q.gs&&/Gran · BB 2021 · 1º simulado/.test(((S.sim||{})[q.gs]||{}).n||''))lv='cargo';
+    else if(TIW.test(t)||TIA.test(t))lv='av';
+    else if(ESTW.test(t)){q.d='est';q.a=classify('est',t)}
+  }
+  LV.set(q,lv);return q;
+}
+const lvOf=q=>LV.get(prepQ(q));
+const infAvOn=()=>S.infAv==='sim'?true:S.infAv==='nao'?false:S.perfil==='bb';
+const qOff=q=>{const l=lvOf(q);return l==='cargo'||(l==='av'&&!infAvOn())};
+function allQAll(){return QS.concat(S.custom,impQ(),matQs(),simQs()).map(prepQ)}
+function allQ(){return allQAll().filter(q=>!qOff(q))}
 function rebuild(){QMAP={};for(const q of allQ())QMAP[q.id]=q}
 const tkey=q=>q.d+'|'+q.a;
 const P=()=>PERFIS[S.perfil]||PERFIS.bb;
@@ -717,7 +737,7 @@ function mergeData(a,b){
   o.impT={...b.impT,...Object.fromEntries(Object.entries(a.impT||{}).filter(([,v])=>Object.keys(v).length))};
   o.mat={...b.mat,...a.mat};o.matQ={...b.matQ,...a.matQ};o.sim={...b.sim,...a.sim};
   o.metas=(a.metas&&a.metas.length)?a.metas:(b.metas||[]);
-  o.alvo=a.alvo||b.alvo||80;
+  o.alvo=a.alvo||b.alvo||80;o.infAv=a.infAv&&a.infAv!=='auto'?a.infAv:(b.infAv||'auto');
   return o;
 }
 function dedupTent(arr){
@@ -754,7 +774,7 @@ const LK='prioriza-bancarios-v1';
 const ST={mode:'none',db:null,uid:null,busy:{},dirty:{},timers:{}};
 function docNames(){return ['progresso','comentarios','questoes','materiais','simulados',...Object.keys(S.sim||{}).map(id=>'sim_'+id),...Object.keys(PROVAS).map(id=>'imp_'+id),...Object.keys(S.mat||{}).flatMap(id=>['mat_'+id,'matq_'+id])]}
 function payload(n){
-  if(n==='progresso')return {v:1,t:S.tent,l:S.leit,p:S.perfil,m:S.metas,al:S.alvo};
+  if(n==='progresso')return {v:1,t:S.tent,l:S.leit,p:S.perfil,m:S.metas,al:S.alvo,ia:S.infAv};
   if(n==='comentarios')return {v:1,c:S.com};
   if(n==='questoes')return {v:1,q:S.custom};
   if(n==='simulados'){const r={};for(const [k,v] of Object.entries(S.sim||{}))r[k]=v.n;return {v:1,ids:r}}
@@ -781,6 +801,7 @@ function norm(o){
     matQ:(()=>{const r={};if(o.matQ&&typeof o.matQ==='object')for(const k in o.matQ)if(Array.isArray(o.matQ[k]))r[k]=o.matQ[k].filter(validQ).map(q=>fixTopic({...q,u:1,f:1,mt:k}));return r})(),
     sim:(()=>{const r={};if(o.sim&&typeof o.sim==='object')for(const k in o.sim){const x=o.sim[k];if(!x||!Array.isArray(x.qs))continue;const t={};if(x.t&&typeof x.t==='object')for(const y in x.t)if(typeof x.t[y]==='string')t[y]=x.t[y];r[k]={n:typeof x.n==='string'&&x.n?x.n:'Simulado',t,qs:x.qs.filter(validQ).map(q=>fixTopic({...q,u:1,f:1,gs:k}))}}return r})(),
     perfil:PERFIS[o.perfil]?o.perfil:'bb',
+    infAv:['auto','sim','nao'].includes(o.infAv)?o.infAv:'auto',
     alvo:Number.isInteger(+o.alvo)&&+o.alvo>=30&&+o.alvo<=100?+o.alvo:80,
     metas:Array.isArray(o.metas)?o.metas.filter(x=>Array.isArray(x)&&Number.isFinite(+x[0])&&Number.isInteger(+x[1])&&+x[1]>=1&&+x[1]<=300).map(x=>[+x[0],+x[1]]).sort((a,b)=>a[0]-b[0]):[]
   };
@@ -799,7 +820,7 @@ async function writeLocalNow(){
 // Progresso e comentários (pequenos) vão na hora para o localStorage, que grava na mesma instrução;
 // o resto (questões importadas, textos, aulas) vai logo depois para o IndexedDB.
 const LKP=LK+'-progresso';
-function saveLight(){try{localStorage.setItem(LKP,JSON.stringify({tent:S.tent,leit:S.leit,com:S.com,perfil:S.perfil,custom:S.custom,metas:S.metas,alvo:S.alvo}))}catch(e){}}
+function saveLight(){try{localStorage.setItem(LKP,JSON.stringify({tent:S.tent,leit:S.leit,com:S.com,perfil:S.perfil,custom:S.custom,metas:S.metas,alvo:S.alvo,infAv:S.infAv}))}catch(e){}}
 function saveLocal(){saveLight();clearTimeout(IDB.timer);IDB.timer=setTimeout(writeLocalNow,60)}
 async function loadLocal(){
   IDB.db=await idbOpen();
@@ -884,6 +905,7 @@ async function boot(){
       perfil:got.progresso&&got.progresso.p?got.progresso.p:S.perfil,
       metas:got.progresso&&Array.isArray(got.progresso.m)?got.progresso.m:S.metas,
       alvo:got.progresso&&got.progresso.al?got.progresso.al:S.alvo,
+      infAv:got.progresso&&got.progresso.ia?got.progresso.ia:S.infAv,
       com:got.comentarios?got.comentarios.c:S.com,
       custom:got.questoes?got.questoes.q:S.custom,
       imp,impT,mat:mats,matQ,sim:sims
@@ -1448,6 +1470,17 @@ function render(){
 }
 function go(tab){U.tab=tab;render();window.scrollTo(0,0)}
 
+function infCard(){
+  const all=allQAll();const av=all.filter(q=>lvOf(q)==='av').length,cg=all.filter(q=>lvOf(q)==='cargo').length;if(!av&&!cg)return '';
+  const on=infAvOn(),o=S.infAv||'auto';
+  const opt=(v,t,d)=>`<label class="chk blk"><input type="radio" name="infav" value="${v}" ${o===v?'checked':''}> <span><b>${t}</b><br><span class="tiny muted">${d}</span></span></label>`;
+  return `<h2>Nível de Informática</h2><div class="card">
+    <div class="small" style="margin-bottom:8px">${on?`Incluindo <b>${av}</b> questões de Informática avançada`:`Fora do treino: <b>${av}</b> questões de Informática avançada`} (BI, dados, IA, programação, redes, bancos de dados).${cg?` ${cg} questões de simulado para cargo de TI ficam sempre de fora.`:''}</div>
+    ${opt('auto','Automático pelo edital','O BB cobra esses temas; Caixa, Banrisul, BASA, BNB e Banese, não.')}
+    ${opt('nao','Só a Informática do técnico bancário','Windows, Office/planilhas, internet, e-mail, segurança básica.')}
+    ${opt('sim','Incluir a avançada sempre','Para quem vai fazer o BB ou quer ir além.')}
+  </div>`;
+}
 function renderPainel(){
   const tps=topics(),ds=discStats(tps);
   const n=S.tent.length,ok=S.tent.filter(t=>t.o).length,okG=S.tent.filter(t=>t.o&&t.g).length;
@@ -1475,7 +1508,7 @@ function renderPainel(){
         ${barHtml(t.dom,t.n)}${refLinks(t.d,t.a,null,'rev mini')}</div>
       <button class="btn small ghost" data-act="train-topic" data-k="${esc(t.k)}">Treinar</button></div>`;
   });
-  h+=`</div>${mapHtml(tps)}<h2>Por disciplina</h2><div class="card">`;
+  h+=`</div>${mapHtml(tps)}${infCard()}<h2>Por disciplina</h2><div class="card">`;
   for(const d of discOrder()){
     const x=ds[d],w=P().w[d];
     h+=`<button class="disc" data-act="train-disc" data-d="${d}">
@@ -1981,7 +2014,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b)return;
   const a=b.dataset.act;
   if(a==='tab')go(b.dataset.tab);
-  else if(a==='perfil'){S.perfil=b.dataset.p;U.cur=null;U.answered=null;U.disc='';U.topic='';save('progresso');render()}
+  else if(a==='perfil'){S.perfil=b.dataset.p;rebuild();U.cur=null;U.answered=null;U.disc='';U.topic='';save('progresso');render()}
   else if(a==='train-now'){U.mode='smart';U.disc='';U.topic='';if(U.answered)U.cur=null;go('treinar')}
   else if(a==='train-topic'){U.mode='smart';U.topic=b.dataset.k;U.disc='';U.cur=null;U.answered=null;go('treinar')}
   else if(a==='train-disc'){U.mode='smart';U.disc=b.dataset.d;U.topic='';U.cur=null;U.answered=null;go('treinar')}
@@ -2103,7 +2136,8 @@ document.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='bd'){U.bankD=t.value;renderBankList()}
   else if(t.id==='bf'){U.bankF=t.value;renderBankList()}
-  else if(t.id==='perfilSel'){S.perfil=t.value;U.cur=null;U.answered=null;U.disc='';U.topic='';save('progresso');render()}
+  else if(t.name==='infav'){S.infAv=t.value;rebuild();U.cur=null;U.answered=null;save('progresso');render();toast(infAvOn()?'Informática avançada incluída':'Só a Informática do técnico bancário')}
+  else if(t.id==='perfilSel'){S.perfil=t.value;rebuild();U.cur=null;U.answered=null;U.disc='';U.topic='';save('progresso');render()}
   else if(t.id==='discSel'){U.disc=t.value;U.topic='';U.cur=null;U.answered=null;render()}
   else if(t.id==='fd'){$('#fal').innerHTML=assuntosDe(t.value)}
   else if(t.matches('input[data-imp]')&&t.files&&t.files[0])handleImport(t.dataset.imp,t.files[0]);
