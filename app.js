@@ -1557,7 +1557,7 @@ function goalCard(){
       <div class="small muted" style="margin:-4px 0 8px">Acerto esperado: ${pct(f.acQ)}% das ${f.nq} questões · seu acerto até agora: ${pct(f.raw)}% (${f.rawn} respostas)</div></div>
       <button class="metabtn" data-act="alvo-open" aria-label="Mudar nota-meta">Meta<br><b>${alvo}</b></button></div>
     <div class="gbar" role="img" aria-label="Nota ${sc} de 100, meta ${alvo}"><i style="width:${(p*100).toFixed(1)}%" class="${f.score>=alvo?'ok':''}"></i><s style="left:${(pa*100).toFixed(1)}%"></s></div>
-    <div class="gmsg">${f.score>=alvo?`<b>Na meta!</b> Sua nota estimada está ${Math.round(f.score-alvo)} acima de ${alvo}. Agora é manter com as revisões.`:`Faltam <b>${Math.ceil(falta)} pontos</b> para chegar a ${alvo}.`}
+    <div class="gmsg">${sc>=alvo?`<b>Na meta!</b> Sua nota estimada está ${sc-alvo?sc-alvo+' acima de '+alvo:'em '+alvo}. Agora é manter com as revisões.`:`Faltam <b>${Math.max(1,alvo-sc)} ${alvo-sc===1?'ponto':'pontos'}</b> para chegar a ${alvo}.`}
       ${f.tr&&semana!==sc?` <span class="${dv>0?'up':'down'}">${dv>0?'▲':'▼'} ${Math.abs(dv)} na semana</span>`:''}</div>
     ${ganho.length&&f.score<alvo?`<div class="gsub">Onde estão os pontos que faltam:</div>${ganho.map(t=>`<button class="grow" data-act="train-topic" data-k="${esc(t.k)}"><span>${esc(t.a)} <span class="muted">· ${esc(DISC[t.d].n)}</span></span><b>+${t.g.toFixed(1)}</b></button>`).join('')}
       <div class="tiny muted" style="margin-top:4px">Pontos que você ganha levando cada assunto a 90% de acerto. Toque para treinar.</div>`:''}
