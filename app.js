@@ -1670,7 +1670,7 @@ function renderTreinar(){
   if(U.answered){
     const ok=U.answered.ok,g=U.answered.g,nm=nextMsg(q.id);
     const sub=!ok?'Ela volta para revisão em 10 min.':g?'Acerto no chute: volta para revisão '+(nm||'amanhã')+'.':nm?'Próxima revisão '+nm+'.':'Questão dominada: saiu das revisões.';
-    h+=`<div id="fb" class="fb ${ok?(g?'meh':'ok'):'bad'}">${ok?(g?'✓ Acertou no chute.':'✓ Você acertou.'):`✗ Você marcou ${letterOf(q,U.answered.ch)}. Gabarito: ${letterOf(q,q.c)}.`} <span style="font-weight:500">${sub}</span>${ok&&!g?' <button class="linkbtn" data-act="was-guess">Na verdade, chutei</button>':''}</div>
+    h+=`<div id="fb" class="fb ${ok?(g?'meh':'ok'):'bad'}">${ok?(g?'✓ Acertou no chute.':'✓ Você acertou.'):`✗ Você marcou ${letterOf(q,U.answered.ch)}. Gabarito: ${letterOf(q,q.c)}.${elimOf(q).has(q.c)?' Você tinha eliminado a correta.':''}`} <span style="font-weight:500">${sub}</span>${ok&&!g?' <button class="linkbtn" data-act="was-guess">Na verdade, chutei</button>':''}</div>
     ${q.x?`<div class="exp"><div class="t">${q.mt||q.gs?'Comentário do professor':'Explicação'}</div>${esc(q.x)}</div>`:''}
     ${theoryBox(q,ok)}
     ${aiBox(q)}
@@ -1680,11 +1680,17 @@ function renderTreinar(){
   {const H=habit();h+=`</div><div class="sess">Hoje: ${H.hoje} de ${H.meta}${H.done?' ✓':''}${H.run?' · 🔥 '+dias(H.run):''} · nesta sessão ${U.sess.n} respondidas, ${U.sess.ok} acertos</div>`}
   return h;
 }
+// Alternativas eliminadas com o "×" (só na questão atual; somem ao passar para a próxima)
+const elimOf=q=>U.elim&&U.elim.id===q.id?U.elim.s:new Set();
 function altsHtml(q,ans,clickable){
+  const el=clickable?elimOf(q):new Set();
   return perm(q).map((oi,i)=>{
-    let cls='alt';
+    let cls='alt';const out=el.has(oi);
     if(ans||!clickable){if(oi===q.c)cls+=' right';else if(ans&&oi===ans.ch)cls+=' wrong'}
-    return `<button class="${cls}" ${clickable?`data-act="ans" data-i="${oi}"`:''} ${(ans||!clickable)?'disabled':''}><span class="L">${L[i]}</span><span>${esc(q.o[oi])}</span></button>`;
+    if(out)cls+=' out';
+    const btn=`<button class="${cls}" ${clickable?`data-act="ans" data-i="${oi}"`:''} ${(ans||!clickable)?'disabled':''}><span class="L">${L[i]}</span><span class="ot">${esc(q.o[oi])}</span></button>`;
+    if(!clickable)return btn;
+    return `<div class="altrow">${btn}${ans?(out?'<span class="xmark" title="Você eliminou esta">×</span>':''):`<button class="xbtn ${out?'on':''}" data-act="elim" data-i="${oi}" aria-pressed="${out}" aria-label="${out?'Voltar':'Eliminar'} a alternativa ${L[i]}" title="${out?'Voltar':'Eliminar'} alternativa">${out?'↺':'×'}</button>`}</div>`;
   }).join('');
 }
 
@@ -2021,6 +2027,8 @@ document.addEventListener('click',async e=>{
   else if(a==='mode'){U.mode=b.dataset.m;U.cur=null;U.answered=null;if(U.mode==='rev')U.topic='';render()}
   else if(a==='clear-topic'){U.topic='';U.cur=null;U.answered=null;render()}
   else if(a==='ans')answer(+b.dataset.i);
+  else if(a==='elim'){const q=QMAP[U.cur];if(!q||U.answered)return;if(!U.elim||U.elim.id!==q.id)U.elim={id:q.id,s:new Set()};const i=+b.dataset.i;U.elim.s.has(i)?U.elim.s.delete(i):U.elim.s.add(i);
+    const left=q.o.length-U.elim.s.size;render();if(left===1)toast('Sobrou uma: é a sua resposta?')}
   else if(a==='guess'){if(!U.answered){U.guess=!U.guess;render()}}
   else if(a==='was-guess'){
     const A=U.answered,q=QMAP[U.cur];if(!A||!A.ok||A.g||!q)return;
